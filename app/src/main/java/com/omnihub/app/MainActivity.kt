@@ -35,8 +35,8 @@ private val Panel2 = Color(0xFF202B36)
 private val Blue = Color(0xFF5288C1)
 private val Muted = Color(0xFF8B9BAB)
 
-data class ChatMessage(val id: Long, val text: String, val mine: Boolean, val time: String)
-data class ChatThread(val id: Long, val name: String, val initials: String, val color: Color, val online: Boolean, val messages: List<ChatMessage>)
+data class ChatMessage(val id: Long, val text: String, val mine: Boolean, val time: String, val reaction: String? = null)
+data class ChatThread(val id: Long, val name: String, val initials: String, val color: Color, val online: Boolean, val messages: List<ChatMessage>, val pinned: Boolean = false, val archived: Boolean = false, val muted: Boolean = false)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -71,8 +71,8 @@ private fun loadThreads(context: Context): List<ChatThread> {
             ChatThread(o.getLong("id"), o.getString("name"), o.getString("initials"), Color(o.getLong("color")), o.getBoolean("online"),
                 (0 until msgs.length()).map { j ->
                     val m = msgs.getJSONObject(j)
-                    ChatMessage(m.getLong("id"), m.getString("text"), m.getBoolean("mine"), m.getString("time"))
-                })
+                    ChatMessage(m.getLong("id"), m.getString("text"), m.getBoolean("mine"), m.getString("time"), if (m.isNull("reaction")) null else m.optString("reaction"))
+                }, o.optBoolean("pinned", false), o.optBoolean("archived", false), o.optBoolean("muted", false))
         }
     } catch (_: Exception) { initialThreads() }
 }
@@ -81,9 +81,9 @@ private fun saveThreads(context: Context, threads: List<ChatThread>) {
     val arr = JSONArray()
     threads.forEach { thread ->
         val msgs = JSONArray()
-        thread.messages.forEach { m -> msgs.put(JSONObject().put("id", m.id).put("text", m.text).put("mine", m.mine).put("time", m.time)) }
+        thread.messages.forEach { m -> msgs.put(JSONObject().put("id", m.id).put("text", m.text).put("mine", m.mine).put("time", m.time).put("reaction", m.reaction)) }
         arr.put(JSONObject().put("id", thread.id).put("name", thread.name).put("initials", thread.initials)
-            .put("color", thread.color.value.toLong()).put("online", thread.online).put("messages", msgs))
+            .put("color", thread.color.value.toLong()).put("online", thread.online).put("messages", msgs).put("pinned", thread.pinned).put("archived", thread.archived).put("muted", thread.muted))
     }
     context.getSharedPreferences("omnihub_local", Context.MODE_PRIVATE).edit().putString("threads", arr.toString()).apply()
 }
@@ -98,6 +98,8 @@ private fun OmniHubMessaging(context: Context) {
     var actionMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var editingMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var editText by remember { mutableStateOf("") }
+    var actionThread by remember { mutableStateOf<ChatThread?>(null) }
+    var showArchived by remember { mutableStateOf(false) }
     val clipboard = LocalClipboardManager.current
     val selected = threads.firstOrNull { it.id == selectedId }
 
@@ -121,7 +123,10 @@ private fun OmniHubMessaging(context: Context) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = if (msg.mine) Arrangement.End else Arrangement.Start) {
                                 Column(Modifier.widthIn(max = 300.dp).clip(RoundedCornerShape(16.dp)).background(if (msg.mine) Color(0xFF2B5278) else Panel2).combinedClickable(onClick = {}, onLongClick = { actionMessage = msg }).padding(horizontal = 13.dp, vertical = 9.dp)) {
                                     Text(msg.text, color = Color.White, fontSize = 15.sp)
-                                    Text(msg.time, color = Color(0xFFB6C7D7), fontSize = 10.sp, modifier = Modifier.align(Alignment.End).padding(top = 4.dp))
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(msg.time, color = Color(0xFFB6C7D7), fontSize = 10.sp)
+                                        if (msg.reaction != null) Text("  " + msg.reaction, fontSize = 12.sp)
+                                    }
                                 }
                             }
                         }
@@ -148,6 +153,14 @@ private fun OmniHubMessaging(context: Context) {
                     AlertDialog(onDismissRequest = { actionMessage = null }, containerColor = Panel,
                         title = { Text("Message actions", color = Color.White) },
                         text = { Column {
+                            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                listOf("👍", "❤️", "😂", "😮", "😢").forEach { emoji ->
+                                    TextButton(onClick = {
+                                        val changed = threads.map { t -> if (t.id == selected.id) t.copy(messages = t.messages.map { m -> if (m.id == target.id) m.copy(reaction = if (m.reaction == emoji) null else emoji) else m }) else t }
+                                        threads = changed; saveThreads(context, changed); actionMessage = null
+                                    }) { Text(emoji) }
+                                }
+                            }
                             TextButton(onClick = { clipboard.setText(AnnotatedString(target.text)); actionMessage = null }) { Text("Copy message") }
                             TextButton(onClick = { draft = "↪ " + target.text + "\n"; actionMessage = null }) { Text("Reply") }
                             TextButton(onClick = {
@@ -196,13 +209,21 @@ private fun OmniHubMessaging(context: Context) {
                             }
                             if (query.isNotEmpty()) Icon(Icons.Default.Close, "Clear", tint = Muted, modifier = Modifier.clickable { query = "" })
                         }
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilterChip(selected = !showArchived, onClick = { showArchived = false }, label = { Text("All chats") })
+                            FilterChip(selected = showArchived, onClick = { showArchived = true }, label = { Text("Archived") })
+                        }
                         LazyColumn(Modifier.weight(1f)) {
-                            items(threads.filter { it.name.contains(query, true) || it.messages.any { m -> m.text.contains(query, true) } }, key = { it.id }) { thread ->
-                                Row(Modifier.fillMaxWidth().clickable { selectedId = thread.id }.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            items(threads.filter { it.archived == showArchived && (it.name.contains(query, true) || it.messages.any { m -> m.text.contains(query, true) }) }.sortedByDescending { it.pinned }, key = { it.id }) { thread ->
+                                Row(Modifier.fillMaxWidth().combinedClickable(onClick = { selectedId = thread.id }, onLongClick = { actionThread = thread }).padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Avatar(thread.initials, thread.color, 52)
                                     Spacer(Modifier.width(13.dp))
                                     Column(Modifier.weight(1f)) {
-                                        Text(thread.name, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(thread.name, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                                            if (thread.pinned) Icon(Icons.Default.PushPin, null, tint = Blue, modifier = Modifier.padding(start = 5.dp).size(13.dp))
+                                            if (thread.muted) Icon(Icons.Default.NotificationsOff, null, tint = Muted, modifier = Modifier.padding(start = 4.dp).size(13.dp))
+                                        }
                                         Text(thread.messages.lastOrNull()?.text ?: "No messages yet", color = Muted, fontSize = 13.sp, maxLines = 1)
                                     }
                                     Text(thread.messages.lastOrNull()?.time ?: "", color = Muted, fontSize = 11.sp)
@@ -210,6 +231,27 @@ private fun OmniHubMessaging(context: Context) {
                                 HorizontalDivider(color = Color(0xFF202B36), thickness = 0.6.dp)
                             }
                         }
+                    }
+                    if (actionThread != null) {
+                        val target = actionThread!!
+                        AlertDialog(onDismissRequest = { actionThread = null }, containerColor = Panel,
+                            title = { Text(target.name, color = Color.White) },
+                            text = { Column {
+                                TextButton(onClick = {
+                                    val changed = threads.map { t -> if (t.id == target.id) t.copy(pinned = !t.pinned) else t }
+                                    threads = changed; saveThreads(context, changed); actionThread = null
+                                }) { Text(if (target.pinned) "Unpin chat" else "Pin chat") }
+                                TextButton(onClick = {
+                                    val changed = threads.map { t -> if (t.id == target.id) t.copy(archived = !t.archived) else t }
+                                    threads = changed; saveThreads(context, changed); actionThread = null
+                                }) { Text(if (target.archived) "Unarchive chat" else "Archive chat") }
+                                TextButton(onClick = {
+                                    val changed = threads.map { t -> if (t.id == target.id) t.copy(muted = !t.muted) else t }
+                                    threads = changed; saveThreads(context, changed); actionThread = null
+                                }) { Text(if (target.muted) "Unmute notifications" else "Mute notifications") }
+                            } },
+                            confirmButton = { TextButton(onClick = { actionThread = null }) { Text("Close") } })
+                    }
                     } else {
                         Column(Modifier.weight(1f).fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                             Icon(when (tab) { "Contacts" -> Icons.Default.Contacts; "Calls" -> Icons.Default.Call; else -> Icons.Default.Settings }, null, tint = Blue, modifier = Modifier.size(42.dp))
