@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -15,6 +16,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -92,6 +95,10 @@ private fun OmniHubMessaging(context: Context) {
     var tab by remember { mutableStateOf("Chats") }
     var query by remember { mutableStateOf("") }
     var draft by remember { mutableStateOf("") }
+    var actionMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    var editingMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    var editText by remember { mutableStateOf("") }
+    val clipboard = LocalClipboardManager.current
     val selected = threads.firstOrNull { it.id == selectedId }
 
     MaterialTheme(colorScheme = darkColorScheme(primary = Blue, background = Bg, surface = Panel)) {
@@ -112,7 +119,7 @@ private fun OmniHubMessaging(context: Context) {
                     LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp), reverseLayout = false, contentPadding = PaddingValues(vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(selected.messages, key = { it.id }) { msg ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = if (msg.mine) Arrangement.End else Arrangement.Start) {
-                                Column(Modifier.widthIn(max = 300.dp).clip(RoundedCornerShape(16.dp)).background(if (msg.mine) Color(0xFF2B5278) else Panel2).padding(horizontal = 13.dp, vertical = 9.dp)) {
+                                Column(Modifier.widthIn(max = 300.dp).clip(RoundedCornerShape(16.dp)).background(if (msg.mine) Color(0xFF2B5278) else Panel2).combinedClickable(onClick = {}, onLongClick = { actionMessage = msg }).padding(horizontal = 13.dp, vertical = 9.dp)) {
                                     Text(msg.text, color = Color.White, fontSize = 15.sp)
                                     Text(msg.time, color = Color(0xFFB6C7D7), fontSize = 10.sp, modifier = Modifier.align(Alignment.End).padding(top = 4.dp))
                                 }
@@ -135,6 +142,39 @@ private fun OmniHubMessaging(context: Context) {
                             }
                         }) { Icon(Icons.Default.Send, "Send", tint = Blue) }
                     }
+                }
+                if (actionMessage != null) {
+                    val target = actionMessage!!
+                    AlertDialog(onDismissRequest = { actionMessage = null }, containerColor = Panel,
+                        title = { Text("Message actions", color = Color.White) },
+                        text = { Column {
+                            TextButton(onClick = { clipboard.setText(AnnotatedString(target.text)); actionMessage = null }) { Text("Copy message") }
+                            TextButton(onClick = { draft = "↪ " + target.text + "\n"; actionMessage = null }) { Text("Reply") }
+                            TextButton(onClick = {
+                                val destination = threads.firstOrNull { it.name == "Saved Messages" }
+                                if (destination != null) {
+                                    val changed = threads.map { t -> if (t.id == destination.id) t.copy(messages = t.messages + target.copy(id = System.currentTimeMillis(), mine = true, time = "Forwarded")) else t }
+                                    threads = changed; saveThreads(context, changed)
+                                }
+                                actionMessage = null
+                            }) { Text("Forward to Saved Messages") }
+                            if (target.mine) TextButton(onClick = { editingMessage = target; editText = target.text; actionMessage = null }) { Text("Edit message") }
+                            TextButton(onClick = {
+                                val changed = threads.map { t -> if (t.id == selected.id) t.copy(messages = t.messages.filterNot { it.id == target.id }) else t }
+                                threads = changed; saveThreads(context, changed); actionMessage = null
+                            }) { Text("Delete message", color = Color(0xFFFF7777)) }
+                        } },
+                        confirmButton = { TextButton(onClick = { actionMessage = null }) { Text("Close") } })
+                }
+                if (editingMessage != null) {
+                    AlertDialog(onDismissRequest = { editingMessage = null }, containerColor = Panel,
+                        title = { Text("Edit message", color = Color.White) },
+                        text = { OutlinedTextField(value = editText, onValueChange = { editText = it }, label = { Text("Message") }) },
+                        confirmButton = { TextButton(onClick = {
+                            val changed = threads.map { t -> if (t.id == selected.id) t.copy(messages = t.messages.map { m -> if (m.id == editingMessage!!.id) m.copy(text = editText.trim()) else m }) else t }
+                            threads = changed; saveThreads(context, changed); editingMessage = null
+                        }) { Text("Save") } },
+                        dismissButton = { TextButton(onClick = { editingMessage = null }) { Text("Cancel") } })
                 }
             } else {
                 Column(Modifier.fillMaxSize()) {
