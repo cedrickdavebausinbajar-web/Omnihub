@@ -1,26 +1,28 @@
 # OmniHub Android
 
-A native Android starter app for **OmniHub**, built with Kotlin and Jetpack Compose. The initial scaffold uses a dark theme and includes Home, Modules, and Settings placeholder destinations so the custom feature set can be defined next.
+OmniHub packages the complete Telegram-style React experience in a native Android WebView shell.
 
-## Requirements
-- JDK 17
-- Android SDK 36
-- Gradle 8.13 (the GitHub Actions workflow installs it)
+## Included
+- Chats, message composer, drafts, replies, editing, reactions, forwarding, pinning, archiving and chat search
+- Groups/channels, polls, stickers, GIF-style cards and attachment selection
+- Community feed, comments, likes, reposts, profile editing and dark/light theme
+- Contacts, call history UI, settings, local persistence and responsive mobile layout
+- Android file picker integration and system back navigation
 
-## Build a debug APK
+## Build
+Requirements: Node.js 22, JDK 17, Android SDK 36, Gradle 8.13.
+
 ```bash
+cd web
+npm install
+npm run build
+cd ..
+mkdir -p app/src/main/assets/web
+cp -R web/dist/. app/src/main/assets/web/
 gradle assembleDebug
 ```
-The APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
 
-## Build in GitHub Actions
-Push to `main` or run **Build Android APK** from the Actions tab. The workflow uploads the debug APK as an artifact.
+The APK is generated at `app/build/outputs/apk/debug/app-debug.apk`. GitHub Actions performs these steps automatically on pushes to `main` and on manual workflow dispatch.
 
-## App identity
-- Name: OmniHub
-- Application ID: `com.omnihub.app`
-- Version: `1.0.0` (versionCode 1)
-- Minimum Android: 8.0 (API 26)
-- Target/compile SDK: 36
-
-This is a starter shell, not a finished feature specification. The Modules screen is intentionally a placeholder until the custom functionality is chosen.
+## Important scope
+This is a local-first UI clone. It does not connect to Telegram servers, and call controls are interface simulations rather than real voice/video calls. Messages and profile data are stored locally on the device.
